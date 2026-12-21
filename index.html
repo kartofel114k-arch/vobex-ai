@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vobex AI</title>
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: #121212; color: #fff; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+        #header { background: #1e1e1e; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; flex-wrap: wrap; gap: 10px; }
+        .logo { font-weight: bold; font-size: 1.3em; letter-spacing: 1px; color: #4da6ff; }
+        .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .badge { background: #262626; border: 1px solid #444; padding: 6px 10px; border-radius: 6px; font-size: 13px; color: #aaa; }
+        select { background: #2c2c2c; color: #fff; border: 1px solid #444; padding: 8px 12px; border-radius: 6px; font-size: 14px; outline: none; cursor: pointer; }
+        #chat { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+        .msg { max-width: 80%; padding: 12px 16px; border-radius: 12px; line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; }
+        .user { background: #2b5278; align-self: flex-end; }
+        .bot { background: #222; align-self: flex-start; border: 1px solid #333; }
+        #input-box { display: flex; padding: 15px; background: #1e1e1e; border-top: 1px solid #333; }
+        input { flex: 1; padding: 12px; border: none; border-radius: 6px; background: #2c2c2c; color: #fff; font-size: 16px; outline: none; }
+        button { padding: 12px 22px; margin-left: 10px; border: none; border-radius: 6px; background: #007bff; color: #fff; font-size: 16px; font-weight: bold; cursor: pointer; }
+        button:disabled { background: #444; cursor: not-allowed; }
+        button:hover:not(:disabled) { background: #0056b3; }
+    </style>
+</head>
+<body>
+    <div id="header">
+        <div class="logo">VOBEX AI</div>
+        <div class="controls">
+            <div id="normalBadge" class="badge">⚡ Обычный: 100/100</div>
+            <div id="codingBadge" class="badge">💻 Кодинг: 50/50</div>
+            <select id="modeSelect">
+                <option value="normal">⚡ Обычный режим</option>
+                <option value="coding">💻 Кодинг (Совет ИИ)</option>
+            </select>
+        </div>
+    </div>
+
+    <div id="chat">
+        <div class="msg bot">Привет! Я Vobex. В обычном режиме доступно 100 запросов в день, в режиме «Кодинг» — 50 запросов. Чем займёмся?</div>
+    </div>
+
+    <div id="input-box">
+        <input type="text" id="userInput" placeholder="Напишите сообщение..." onkeypress="if(event.key==='Enter') sendMessage()">
+        <button id="sendBtn" onclick="sendMessage()">Отправить</button>
+    </div>
+
+    <script>
+        const LIMITS = { normal: 100, coding: 50 };
+        let chatHistory = [];
+        let isWaiting = false;
+
+        function getLimitData() {
+            const today = new Date().toISOString().slice(0, 10);
+            let data = JSON.parse(localStorage.getItem('vobex_limits_v2') || '{}');
+            if (data.date !== today) {
+                data = { date: today, normal: 0, coding: 0 };
+                localStorage.setItem('vobex_limits_v2', JSON.stringify(data));
+            }
+            return data;
+        }
+
+        function updateLimitUI() {
+            const data = getLimitData();
+            const normLeft = LIMITS.normal - data.normal;
+            const codeLeft = LIMITS.coding - data.coding;
+
+            const nBadge = document.getElementById('normalBadge');
+            const cBadge = document.getElementById('codingBadge');
+
+            nBadge.textContent = `⚡ Обычный: ${normLeft}/${LIMITS.normal}`;
+            nBadge.style.color = normLeft <= 10 ? '#ff6b6b' : '#aaa';
+
+            cBadge.textContent = `💻 Кодинг: ${codeLeft}/${LIMITS.coding}`;
+            cBadge.style.color = codeLeft <= 5 ? '#ff6b6b' : '#aaa';
+        }
+
+        updateLimitUI();
+
+        async function sendMessage() {
+            if (isWaiting) return;
+
+            const mode = document.getElementById('modeSelect').value;
+            const data = getLimitData();
+
+            if (data[mode] >= LIMITS[mode]) {
+                const modeName = mode === 'coding' ? 'Кодинг (50)' : 'Обычный (100)';
+                addMessage(`Дневной лимит для режима «${modeName}» исчерпан. Попробуй другой режим или возвращайся завтра!`, 'bot');
+                return;
+            }
+
+            const input = document.getElementById('userInput');
+            const btn = document.getElementById('sendBtn');
+            const text = input.value.trim();
+            if (!text) return;
+
+            isWaiting = true;
+            btn.disabled = true;
+
+            data[mode] += 1;
+            localStorage.setItem('vobex_limits_v2', JSON.stringify(data));
+            updateLimitUI();
+
+            addMessage(text, 'user');
+            chatHistory.push({ role: 'user', content: text });
+            input.value = '';
+
+            const statusText = mode === 'coding' 
+                ? 'Vobex объединяет DeepSeek и GPT-4o...' 
+                : 'Vobex думает...';
+            const loadingDiv = addMessage(statusText, 'bot');
+
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ history: chatHistory, mode: mode })
+                });
+                const resData = await response.json();
+                loadingDiv.textContent = resData.reply || 'Ошибка ответа.';
+                chatHistory.push({ role: 'assistant', content: resData.reply });
+            } catch (e) {
+                loadingDiv.textContent = 'Ошибка соединения с сервером.';
+            } finally {
+                isWaiting = false;
+                btn.disabled = false;
+                input.focus();
+            }
+        }
+
+        function addMessage(text, sender) {
+            const chat = document.getElementById('chat');
+            const div = document.createElement('div');
+            div.className = `msg ${sender}`;
+            div.textContent = text;
+            chat.appendChild(div);
+            chat.scrollTop = chat.scrollHeight;
+            return div;
+        }
+    </script>
+</body>
+</html>
